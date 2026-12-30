@@ -11,12 +11,98 @@ const RED: Rgb = [1., 0.17, 0.14];
 const INK: Rgb = [0.045, 0.065, 0.11];
 const WHITE: Rgb = [0.97, 0.99, 1.];
 type Point = (f32, f32);
+
+/// Colours the player can change in each style: main, accent, detail.
+const SLOTS: [&str; 3] = ["main", "accent", "detail"];
+const COLORS: [[Rgb; 3]; STYLES.len()] = [
+    [ICE, RED, WHITE],
+    [editor::LIME, RED, WHITE],
+    [BLUE, [1., 0.24, 0.13], WHITE],
+    [AQUA, [1., 0.15, 0.24], WHITE],
+];
+/// Darkest brightness on offer, so no part of a dial can vanish.
+const DARKEST: i32 = 20;
+/// Hue in degrees, saturation and brightness in percent.
+type Hsv = (i32, i32, i32);
+
+struct Palette {
+    main: Rgb,
+    accent: Rgb,
+    detail: Rgb,
+    base: [Rgb; 3],
+}
+impl Palette {
+    fn new(style: usize, custom: [Option<Hsv>; 3]) -> Self {
+        let base = COLORS[style];
+        let pick = |i: usize| custom[i].map_or(base[i], rgb);
+        Self {
+            main: pick(0),
+            accent: pick(1),
+            detail: pick(2),
+            base,
+        }
+    }
+    /// A fixed colour of the style, moved along with the main colour.
+    fn near_main(&self, col: Rgb) -> Rgb {
+        shift(col, self.base[0], self.main)
+    }
+    fn near_accent(&self, col: Rgb) -> Rgb {
+        shift(col, self.base[1], self.accent)
+    }
+}
+fn shift(col: Rgb, from: Rgb, to: Rgb) -> Rgb {
+    if from == to {
+        return col;
+    }
+    let [c, f, t] = [col, from, to].map(to_hsv);
+    from_hsv(
+        c[0] + t[0] - f[0],
+        (c[1] * t[1] / f[1]).min(1.),
+        (c[2] * t[2] / f[2]).min(1.),
+    )
+}
+fn rgb((h, s, v): Hsv) -> Rgb {
+    from_hsv(h as f32, s as f32 / 100., v as f32 / 100.)
+}
+fn from_hsv(h: f32, s: f32, v: f32) -> Rgb {
+    [5., 3., 1.].map(|n| {
+        let k = (n + h / 60.).rem_euclid(6.);
+        v - v * s * k.min(4. - k).clamp(0., 1.)
+    })
+}
+/// Hue in degrees, saturation and value in `0..=1`.
+fn to_hsv([r, g, b]: Rgb) -> [f32; 3] {
+    let max = r.max(g).max(b);
+    let d = max - r.min(g).min(b);
+    let h = if d <= 0. {
+        0.
+    } else if max == r {
+        (g - b) / d
+    } else if max == g {
+        (b - r) / d + 2.
+    } else {
+        (r - g) / d + 4.
+    };
+    [
+        (h * 60.).rem_euclid(360.),
+        if max > 0. { d / max } else { 0. },
+        max,
+    ]
+}
+/// `ink`, or white where the player's colour `plate` is too dark to read it on.
+fn ink_on(plate: Rgb, ink: Rgb) -> Rgb {
+    if 0.2126 * plate[0] + 0.7152 * plate[1] + 0.0722 * plate[2] < 0.35 {
+        WHITE
+    } else {
+        ink
+    }
+}
 fn spoke(c: &mut Canvas, p: Point, a: f32, r: f32, end: f32, w: f32, col: Rgb, alpha: f32) {
     let (s, t) = a.to_radians().sin_cos();
     let pt = |d: f32, h: f32| (p.0 + t * d - s * h, p.1 + s * d + t * h);
     c.polygon_alpha(&[pt(r, w), pt(end, w), pt(end, -w), pt(r, -w)], col, alpha);
 }
-fn needle(c: &mut Canvas, p: Point, a: f32, len: f32, w: f32) {
+fn needle(c: &mut Canvas, p: Point, a: f32, len: f32, w: f32, col: Rgb) {
     c.disc(p, w * 3.6, |c, x, y, _, _, d| {
         c.over(x, y, INK, (w * 3.6 - d).clamp(0., 1.))
     });
@@ -29,7 +115,7 @@ fn needle(c: &mut Canvas, p: Point, a: f32, len: f32, w: f32) {
             pt(len, -0.85),
             pt(-5. * w, -w),
         ],
-        RED,
+        col,
     );
 }
 fn render(
@@ -41,6 +127,7 @@ fn render(
     nos: f32,
     boost: f32,
     unit: &str,
+    pal: &Palette,
 ) {
     buf.fill(0);
     let c = &mut Canvas::new(buf, dims.0 as i32, dims.1 as i32);
@@ -53,17 +140,26 @@ fn render(
         let a = 150. + 12. * i as f32;
         if i >= 15 && i < 20 {
             for j in 0..12 {
-                spoke(c, p, a + j as f32, 147., 162., 1.48, RED, 0.52);
+                spoke(c, p, a + j as f32, 147., 162., 1.48, pal.accent, 0.52);
             }
         }
         let major = i % 2 == 0;
         let r = if major { 135. } else { 146. };
-        spoke(c, p, a, r, 160., 4., ICE, 0.13);
-        spoke(c, p, a, r, 160., if major { 1.95 } else { 1. }, ICE, 1.);
+        spoke(c, p, a, r, 160., 4., pal.main, 0.13);
+        spoke(
+            c,
+            p,
+            a,
+            r,
+            160.,
+            if major { 1.95 } else { 1. },
+            pal.main,
+            1.,
+        );
         if major {
             let (s, t) = a.to_radians().sin_cos();
             c.text(
-                &[(&(i / 2).to_string(), ICE)],
+                &[(&(i / 2).to_string(), pal.main)],
                 p.0 + 111. * t,
                 p.1 + 111. * s - 9.,
                 1.32,
@@ -71,12 +167,12 @@ fn render(
             );
         }
     }
-    c.text(&[("RPM", ICE)], 300., 102., 1., 0.);
-    c.text(&[("x1000", ICE)], 300., 120., 0.72, 0.);
-    needle(c, p, 150. + rpm * 0.024, 154., 5.);
-    c.text(&[(gear, RED)], 300., 200., 2.15, 0.);
-    c.rrect((226., 240.), (374., 308.), 10., WHITE, 0.32, None);
-    c.rrect((230., 244.), (370., 304.), 7., WHITE, 0.98, None);
+    c.text(&[("RPM", pal.main)], 300., 102., 1., 0.);
+    c.text(&[("x1000", pal.main)], 300., 120., 0.72, 0.);
+    needle(c, p, 150. + rpm * 0.024, 154., 5., pal.accent);
+    c.text(&[(gear, pal.accent)], 300., 200., 2.15, 0.);
+    c.rrect((226., 240.), (374., 308.), 10., pal.detail, 0.32, None);
+    c.rrect((230., 244.), (370., 304.), 7., pal.detail, 0.98, None);
     for (i, b) in format!("{:03}", speed.min(999)).bytes().enumerate() {
         let mask = [63, 6, 91, 79, 102, 109, 125, 7, 127, 111][(b - 48) as usize];
         let x = 262. + 38. * i as f32;
@@ -100,12 +196,12 @@ fn render(
                 -l,
                 l,
                 2.7,
-                INK,
+                ink_on(pal.detail, INK),
                 if mask & (1 << j) != 0 { 0.92 } else { 0.075 },
             );
         }
     }
-    c.text(&[(unit, ICE)], 300., 315., 1.16, 0.);
+    c.text(&[(unit, pal.main)], 300., 315., 1.16, 0.);
     for (y, label, value) in [(103., "N2O", nos), (254., "BOOST", boost)] {
         let q = (67., y);
         c.disc(q, 64., |c, x, y, _, _, d| {
@@ -121,7 +217,7 @@ fn render(
                         52.,
                         59.,
                         0.56,
-                        if j < 25 { ICE } else { WHITE },
+                        if j < 25 { pal.main } else { pal.detail },
                         1.,
                     );
                 }
@@ -135,7 +231,11 @@ fn render(
                     if j % 4 == 0 { 44. } else { 51. },
                     57.,
                     1.5,
-                    if j == 0 || j == 16 { ICE } else { WHITE },
+                    if j == 0 || j == 16 {
+                        pal.main
+                    } else {
+                        pal.detail
+                    },
                     1.,
                 );
             }
@@ -150,14 +250,15 @@ fn render(
             },
             54.,
             2.6,
+            pal.accent,
         );
         if label == "BOOST" {
-            boost_face(c, q);
+            boost_face(c, q, pal.detail);
         } else {
-            nitro_icon(c, q.0, q.1 - 28.);
+            nitro_icon(c, q.0, q.1 - 28., pal);
         }
         c.text(
-            &[(label, ICE)],
+            &[(label, pal.main)],
             67.,
             y + if label == "BOOST" { 37. } else { 40. },
             if label == "BOOST" { 0.9 } else { 1. },
@@ -309,6 +410,7 @@ impl SpeedoCanvas {
                 nos,
                 self.boost,
                 if l.mph { "MPH" } else { "KM/H" },
+                &l.palette(),
             );
 
             let enabled = l.tracking;
@@ -359,7 +461,17 @@ impl SpeedoCanvas {
 #[test]
 fn street_preview() {
     let mut buf = vec![0; (W * H * 4) as usize];
-    render(&mut buf, (W, H), 86, "3", 4250., 0.83, 0.69, "KM/H");
+    render(
+        &mut buf,
+        (W, H),
+        86,
+        "3",
+        4250.,
+        0.83,
+        0.69,
+        "KM/H",
+        &DEFAULT.palette(),
+    );
     std::fs::write("target/preview.rgba", buf).unwrap();
     let b = pressure(0., 1., 0.24);
     assert!(b > 0.6 && b < 0.7 && pressure(b, 0., 0.14) < 0.25);
@@ -379,6 +491,19 @@ pub(crate) struct Layout {
     mph: bool,
     focus: i32,
     pointer: Option<(i32, i32)>,
+    /// Changed colours by style and slot; `None` is the style's own.
+    colors: [[Option<Hsv>; 3]; STYLES.len()],
+    /// Slot the colour sliders edit.
+    slot: usize,
+    /// Which hints the editor shows.
+    device: Device,
+}
+/// What the player last used in the editor.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Device {
+    Keyboard,
+    Xbox,
+    PlayStation,
 }
 const DEFAULT: Layout = Layout {
     x: 986,
@@ -393,14 +518,19 @@ const DEFAULT: Layout = Layout {
     mph: false,
     focus: 0,
     pointer: None,
+    colors: [[None; 3]; STYLES.len()],
+    slot: 0,
+    device: Device::Keyboard,
 };
+/// Settings Tab steps through; `Layout::focus` is one of them.
+const ROWS: i32 = 12;
 static LAYOUT: Mutex<Layout> = Mutex::new(DEFAULT);
 pub(crate) fn layout() -> Layout {
     *LAYOUT.lock().unwrap_or_else(|e| e.into_inner())
 }
 impl Layout {
     fn select(&mut self, back: bool) {
-        self.focus = (self.focus + if back { 6 } else { 1 }) % 7;
+        self.focus = (self.focus + if back { ROWS - 1 } else { 1 }) % ROWS;
     }
     fn position(&mut self, above: bool) {
         if above != self.above {
@@ -423,8 +553,42 @@ impl Layout {
             5 => self.position(dir > 0),
             6 => self.tracking = dir > 0,
             4 => self.y = (self.y + delta).clamp(0, 1000),
+            7 => self.slot = (self.slot as i32 + dir).rem_euclid(SLOTS.len() as i32) as usize,
+            8..=10 => {
+                let (h, s, v) = self.color();
+                self.set_color(match self.focus {
+                    8 => ((h + delta).rem_euclid(360), s, v),
+                    9 => (h, s + delta, v),
+                    _ => (h, s, v + delta),
+                });
+            }
+            11 => self.reset_colors(),
             _ => {}
         }
+    }
+
+    fn palette(self) -> Palette {
+        Palette::new(self.style as usize, self.colors[self.style as usize])
+    }
+    /// The colour the sliders edit.
+    fn color(self) -> Hsv {
+        let style = self.style as usize;
+        self.colors[style][self.slot].unwrap_or_else(|| {
+            let [h, s, v] = to_hsv(COLORS[style][self.slot]);
+            (
+                h.round() as i32 % 360,
+                (s * 100.).round() as i32,
+                (v * 100.).round() as i32,
+            )
+        })
+    }
+    fn set_color(&mut self, (h, s, v): Hsv) {
+        self.colors[self.style as usize][self.slot] =
+            Some((h.clamp(0, 359), s.clamp(0, 100), v.clamp(DARKEST, 100)));
+    }
+    /// Gives the current style its own colours back.
+    fn reset_colors(&mut self) {
+        self.colors[self.style as usize] = [None; 3];
     }
 
     fn width(self) -> u32 {
@@ -482,7 +646,11 @@ impl Layout {
                     "tracking_control_icon" => l.tracking = value.trim() != "off",
                     "position" => above = value.trim() == "Above Map",
                     "units" => l.mph = value.trim() == "MPH",
-                    _ => {}
+                    key => {
+                        if let Some((style, slot)) = color_key(key) {
+                            l.colors[style][slot] = parse_hsv(value);
+                        }
+                    }
                 }
             }
             if let Some((key, val)) = line.split_once('=')
@@ -505,7 +673,7 @@ impl Layout {
     fn encode(self) -> String {
         let mut l = self;
         l.position(false);
-        format!(
+        let mut out = format!(
             "x={}\ny={}\nscale={}\nmap_x={}\nmap_y={}\nmap_scale={}\nposition={}\nstyle={}\nunits={}\ntracking_control_icon={}\n",
             l.x,
             l.y,
@@ -517,8 +685,66 @@ impl Layout {
             STYLES[self.style as usize],
             if self.mph { "MPH" } else { "KM/H" },
             if self.tracking { "on" } else { "off" }
-        )
+        );
+        for (style, colors) in STYLES.iter().zip(self.colors) {
+            for (slot, color) in SLOTS.iter().zip(colors) {
+                if let Some((h, s, v)) = color {
+                    out += &format!("color_{style}_{slot}={h} {s} {v}\n");
+                }
+            }
+        }
+        out
     }
+}
+/// Style and slot of a `color_<style>_<slot>` setting.
+fn color_key(key: &str) -> Option<(usize, usize)> {
+    let (style, slot) = key.strip_prefix("color_")?.rsplit_once('_')?;
+    Some((
+        STYLES.iter().position(|s| *s == style)?,
+        SLOTS.iter().position(|s| *s == slot)?,
+    ))
+}
+fn parse_hsv(value: &str) -> Option<Hsv> {
+    let mut parts = value.split_whitespace().map(|v| v.parse::<i32>().ok());
+    let (h, s, v) = (parts.next()??, parts.next()??, parts.next()??);
+    parts
+        .next()
+        .is_none()
+        .then(|| (h.clamp(0, 359), s.clamp(0, 100), v.clamp(DARKEST, 100)))
+}
+/// Repeats a held direction.
+struct Repeat {
+    held: i32,
+    next: Instant,
+}
+impl Repeat {
+    fn step(&mut self, dir: i32, now: Instant) -> bool {
+        let fresh = dir != self.held;
+        self.held = dir;
+        if dir == 0 || !fresh && now < self.next {
+            return false;
+        }
+        self.next = now + std::time::Duration::from_millis(if fresh { 350 } else { 130 });
+        true
+    }
+}
+#[test]
+fn held_direction_repeats() {
+    let start = Instant::now();
+    let mut r = Repeat {
+        held: 0,
+        next: start,
+    };
+    let steps = |r: &mut Repeat, dir: i32, from: u64, to: u64| {
+        (from..to)
+            .step_by(10)
+            .filter(|ms| r.step(dir, start + std::time::Duration::from_millis(*ms)))
+            .count()
+    };
+    assert_eq!(steps(&mut r, 1, 0, 340), 1);
+    assert_eq!(steps(&mut r, 1, 340, 620), 3);
+    assert_eq!(steps(&mut r, -1, 620, 630), 1);
+    assert_eq!(steps(&mut r, 0, 630, 900), 0);
 }
 #[cfg(windows)]
 pub(crate) fn controls(dir: &std::path::Path) {
@@ -531,12 +757,15 @@ pub(crate) fn controls(dir: &std::path::Path) {
         fn GetForegroundWindow() -> *mut std::ffi::c_void;
         fn GetWindowThreadProcessId(window: *mut std::ffi::c_void, pid: *mut u32) -> u32;
     }
+    use crate::win::input;
     let path = dir.join("bgstreesracingspeedo.ini");
     let mut cur = Layout::parse(&std::fs::read_to_string(&path).unwrap_or_default());
     let mut prev = [false; 7];
     let mut held = (0, 0);
     let mut drag = None;
     let mut next = Instant::now();
+    let mut pad_before = 0;
+    let mut rows = Repeat { held: 0, next };
     let mut maintain = Instant::now();
     loop {
         let now = Instant::now();
@@ -549,7 +778,8 @@ pub(crate) fn controls(dir: &std::path::Path) {
             GetWindowThreadProcessId(GetForegroundWindow(), &mut pid);
         }
         let key = |k| pid == std::process::id() && unsafe { GetAsyncKeyState(k) } < 0;
-        W_DOWN.store(key(0x57), Ordering::Relaxed);
+        // The game ignores W while the editor is open.
+        W_DOWN.store(!cur.edit && key(0x57), Ordering::Relaxed);
         let keys = [
             key(0x75),
             key(0x78) && key(0x10),
@@ -559,10 +789,19 @@ pub(crate) fn controls(dir: &std::path::Path) {
             key(0x55),
             key(1),
         ];
-        if keys[0] && !prev[0] {
+        let pad = if pid == std::process::id() {
+            input::pad()
+        } else {
+            input::Pad::default()
+        };
+        let held_on_pad = |buttons: u32| pad.bits & buttons != 0;
+        let pressed_on_pad = |button: u32| pad.bits & !pad_before & button != 0;
+        let shortcut = pad.bits & input::OPEN == input::OPEN && pressed_on_pad(input::OPEN);
+        if keys[0] && !prev[0] || shortcut || cur.edit && pressed_on_pad(input::B) {
             cur.edit = !cur.edit;
             cur.hidden = false;
             cur.focus = 0;
+            cur.slot = 0;
             cur.pointer = None;
             drag = None;
             if !cur.edit
@@ -614,7 +853,16 @@ pub(crate) fn controls(dir: &std::path::Path) {
             }
             editor::interact(&mut cur, &mut drag, keys[6], keys[6] && !prev[6]);
 
-            let dx = key(0x27) as i32 - key(0x25) as i32;
+            let across = held_on_pad(input::RIGHT) as i32 - held_on_pad(input::LEFT) as i32;
+            let down = held_on_pad(input::DOWN) as i32 - held_on_pad(input::UP) as i32;
+            if rows.step(down, now) {
+                cur.select(down < 0);
+                drag = None;
+            }
+            if pressed_on_pad(input::A) && cur.focus == ROWS - 1 {
+                cur.reset_colors();
+            }
+            let dx = (key(0x27) as i32 - key(0x25) as i32 + across).clamp(-1, 1);
             let dy = if cur.focus == 4 {
                 key(0x28) as i32 - key(0x26) as i32
             } else {
@@ -622,13 +870,23 @@ pub(crate) fn controls(dir: &std::path::Path) {
             };
             let dz = (key(0xbb) || key(0x6b) || key(0x21)) as i32
                 - (key(0xbd) || key(0x6d) || key(0x22)) as i32;
-            let input = ((dx + dy).clamp(-1, 1), dz);
-            let fresh = input != held;
-            if input != (0, 0) && (fresh || now >= next) {
+            if pad.bits != 0 {
+                cur.device = if pad.playstation {
+                    Device::PlayStation
+                } else {
+                    Device::Xbox
+                };
+            } else if keys.contains(&true) || (dx, dy, dz) != (0, 0, 0) {
+                cur.device = Device::Keyboard;
+            }
+            let fine = keys[3] || held_on_pad(input::LB);
+            let change = ((dx + dy).clamp(-1, 1), dz);
+            let fresh = change != held;
+            if change != (0, 0) && (fresh || now >= next) {
                 if dz != 0 {
                     cur.focus = 2;
                 }
-                cur.adjust(if dz != 0 { dz } else { input.0 }, keys[3]);
+                cur.adjust(if dz != 0 { dz } else { change.0 }, fine);
                 next = now
                     + std::time::Duration::from_millis(if fresh {
                         260
@@ -638,11 +896,15 @@ pub(crate) fn controls(dir: &std::path::Path) {
                         32
                     });
             }
-            held = input;
+            held = change;
         } else {
             held = (0, 0);
+            rows.held = 0;
         }
+        // Never without a panel on screen, or the controls would seem dead.
+        input::block(cur.edit && crate::win::d3d12_overlay::active());
         prev = keys;
+        pad_before = pad.bits;
         *LAYOUT.lock().unwrap_or_else(|e| e.into_inner()) = cur;
         std::thread::sleep(std::time::Duration::from_millis(12));
     }
@@ -678,18 +940,21 @@ fn frost(
     nos: f32,
     boost: f32,
     unit: &str,
+    pal: &Palette,
 ) {
     buf.fill(0);
     let c = &mut Canvas::new(buf, dims.0 as i32, dims.1 as i32);
     c.scale = dims.0 as f32 / W as f32;
     let p = (298., 155.);
-    let hot = [1., 0.24, 0.13];
+    // Colours beside the main and accent ones follow them.
+    let plate = pal.near_main([0.39, 0.76, 1.]);
+    let digits = ink_on(plate, pal.near_main([0.025, 0.13, 0.36]));
     c.disc(p, 151., |c, x, y, _, _, d| {
         c.over(x, y, INK, 0.26 * ((150. - d) / 32.).clamp(0., 1.))
     });
     for i in 0..=20 {
         let a = 150. + 12. * i as f32;
-        let col = if i >= 16 { hot } else { BLUE };
+        let col = if i >= 16 { pal.accent } else { pal.main };
         let start = if i % 2 == 0 { 124. } else { 136. };
         spoke(c, p, a, start - 2., 149., 4.4, col, 0.12);
         spoke(
@@ -711,39 +976,42 @@ fn frost(
             c.text(&[(&n, col)], x, y, 1.4, 0.);
         }
     }
-    c.text(&[("RPM", BLUE)], 298., 78., 1., 0.);
-    c.text(&[("x1000", WHITE)], 298., 95., 0.72, 0.);
+    c.text(&[("RPM", pal.main)], 298., 78., 1., 0.);
+    c.text(&[("x1000", pal.detail)], 298., 95., 0.72, 0.);
     let a = 150. + rpm * 0.024;
     for i in 1..=6 {
-        spoke(c, p, a, 0., 134., i as f32 * 1.55, hot, 0.085);
+        spoke(c, p, a, 0., 134., i as f32 * 1.55, pal.accent, 0.085);
     }
-    needle(c, p, a, 134., 3.7);
-    spoke(c, p, a, 12., 131., 1.1, [1., 0.55, 0.28], 1.);
+    needle(c, p, a, 134., 3.7, pal.near_accent(RED));
+    spoke(
+        c,
+        p,
+        a,
+        12.,
+        131.,
+        1.1,
+        pal.near_accent([1., 0.55, 0.28]),
+        1.,
+    );
     c.disc(p, 13., |c, x, y, _, _, d| {
-        c.over(x, y, hot, (1.5 - (d - 11.).abs()).clamp(0., 1.))
+        c.over(x, y, pal.accent, (1.5 - (d - 11.).abs()).clamp(0., 1.))
     });
-    c.text(&[(gear, hot)], 298., 192., 1.95, 0.);
+    c.text(&[(gear, pal.accent)], 298., 192., 1.95, 0.);
     for i in 1..=5 {
         let q = i as f32 * 1.3;
         c.rrect(
             (222. - q, 239. - q),
             (374. + q, 291. + q),
             8. + q,
-            BLUE,
+            pal.main,
             0.085,
             None,
         );
     }
-    c.rrect((222., 239.), (374., 291.), 8., [0.39, 0.76, 1.], 0.97, None);
-    c.rrect((223., 240.), (373., 290.), 7., WHITE, 0.45, Some(1.));
-    c.text(
-        &[(&speed.to_string(), [0.025, 0.13, 0.36])],
-        298.,
-        247.,
-        2.55,
-        0.,
-    );
-    c.text(&[(unit, BLUE)], 298., 303., 1.13, 0.);
+    c.rrect((222., 239.), (374., 291.), 8., plate, 0.97, None);
+    c.rrect((223., 240.), (373., 290.), 7., pal.detail, 0.45, Some(1.));
+    c.text(&[(&speed.to_string(), digits)], 298., 247., 2.55, 0.);
+    c.text(&[(unit, pal.main)], 298., 303., 1.13, 0.);
     for (y, label, value) in [(116., "BOOST", boost), (257., "N2O", nos)] {
         let q = (72., y);
         c.disc(q, 58., |c, x, y, _, _, d| {
@@ -753,11 +1021,11 @@ fn frost(
             let t = (dy.atan2(dx).to_degrees() - 153.).rem_euclid(360.);
             if t <= 234. {
                 let col = if t < 25. {
-                    hot
+                    pal.accent
                 } else if t < 234. * value {
-                    WHITE
+                    pal.detail
                 } else {
-                    BLUE
+                    pal.main
                 };
                 let edge = (3.35 - (d - 51.).abs()).clamp(0., 1.);
                 c.over(
@@ -772,14 +1040,14 @@ fn frost(
                 );
             }
         });
-        needle(c, q, 153. + 234. * value, 47., 2.1);
+        needle(c, q, 153. + 234. * value, 47., 2.1, pal.near_accent(RED));
         if label == "BOOST" {
-            boost_face(c, q);
+            boost_face(c, q, pal.detail);
         } else {
-            nitro_icon(c, q.0, q.1 - 28.);
+            nitro_icon(c, q.0, q.1 - 28., pal);
         }
         c.text(
-            &[(label, WHITE)],
+            &[(label, pal.detail)],
             72.,
             y + if label == "BOOST" { 37. } else { 31. },
             if label == "BOOST" { 0.98 } else { 1.1 },
@@ -803,7 +1071,17 @@ fn frost_and_scale() {
                 3 => apex,
                 _ => render,
             };
-            paint(&mut b, (w, h), 118, "4", 4530., 0.84, 0.65, "KM/H");
+            paint(
+                &mut b,
+                (w, h),
+                118,
+                "4",
+                4530.,
+                0.84,
+                0.65,
+                "KM/H",
+                &l.palette(),
+            );
             assert!(b.chunks_exact(4).any(|p| p[3] > 200));
             if w == 480 {
                 for px in b.chunks_exact_mut(4) {
@@ -816,20 +1094,20 @@ fn frost_and_scale() {
 }
 
 // Draw after the needle so the turbo remains legible at half boost.
-fn boost_face(c: &mut Canvas, (x, y): Point) {
+fn boost_face(c: &mut Canvas, (x, y): Point, col: Rgb) {
     for (dx, label) in [(-32., "0"), (32., "1")] {
         c.text(&[(label, INK)], x + dx + 0.9, y + 22., 0.96, 0.);
-        c.text(&[(label, WHITE)], x + dx, y + 21., 0.96, 0.);
+        c.text(&[(label, col)], x + dx, y + 21., 0.96, 0.);
     }
-    turbo_icon(c, x, y - 28.);
+    turbo_icon(c, x, y - 28., col);
 }
-fn turbo_icon(c: &mut Canvas, x: f32, y: f32) {
+fn turbo_icon(c: &mut Canvas, x: f32, y: f32, col: Rgb) {
     let p = (x, y);
     c.disc(p, 10., |c, i, j, _, _, d| {
         c.over(i, j, INK, 0.86 * (10. - d).clamp(0., 1.))
     });
     c.ring(p, 6., 10., None, |c, i, j, _, _, d| {
-        c.over(i, j, WHITE, (1.6 - (d - 8.).abs()).clamp(0., 1.))
+        c.over(i, j, col, (1.6 - (d - 8.).abs()).clamp(0., 1.))
     });
     for (a, b, d, e) in [
         (-13., -9., 0., -7.),
@@ -837,23 +1115,24 @@ fn turbo_icon(c: &mut Canvas, x: f32, y: f32) {
         (0., 7., 13., 9.),
         (6., 3., 13., 5.),
     ] {
-        c.rrect((x + a, y + b), (x + d, y + e), 0.6, WHITE, 1., None);
+        c.rrect((x + a, y + b), (x + d, y + e), 0.6, col, 1., None);
     }
     for i in 0..6 {
         let a = (i as f32 * 60.).to_radians();
         let pt = |r: f32, t: f32| (x + r * (a + t).cos(), y + r * (a + t).sin());
         c.polygon(
             &[pt(1., 0.), pt(5.3, 0.18), pt(4.6, 0.68), pt(1., 0.72)],
-            WHITE,
+            col,
         );
     }
     c.disc(p, 2., |c, i, j, _, _, d| {
-        c.over(i, j, WHITE, (2. - d).clamp(0., 1.))
+        c.over(i, j, col, (2. - d).clamp(0., 1.))
     });
 }
 
-fn nitro_icon(c: &mut Canvas, x: f32, y: f32) {
-    let blue = [0.53, 0.83, 1.];
+fn nitro_icon(c: &mut Canvas, x: f32, y: f32, pal: &Palette) {
+    let blue = pal.near_main([0.53, 0.83, 1.]);
+    let cap = pal.near_main(BLUE);
     c.rrect(
         (x - 6.7, y - 9.),
         (x + 6.7, y + 14.),
@@ -863,7 +1142,7 @@ fn nitro_icon(c: &mut Canvas, x: f32, y: f32) {
         Some(1.),
     );
     c.rrect((x - 2., y - 13.), (x + 2., y - 6.), 1., blue, 0.82, None);
-    c.rrect((x - 3., y - 14.), (x + 3., y - 11.5), 0.9, BLUE, 0.82, None);
+    c.rrect((x - 3., y - 14.), (x + 3., y - 11.5), 0.9, cap, 0.82, None);
     c.rrect((x - 5.5, y - 8.), (x + 5.5, y + 13.), 5., blue, 0.82, None);
     c.rrect(
         (x - 5.5, y + 10.),
@@ -904,13 +1183,13 @@ fn apex(
     nos: f32,
     boost: f32,
     unit: &str,
+    pal: &Palette,
 ) {
     buf.fill(0);
     let c = &mut Canvas::new(buf, dims.0 as i32, dims.1 as i32);
     c.scale = dims.0 as f32 / 340.;
     let p = (170., 170.);
     let rev = rpm.clamp(0., 10000.) * 0.0256;
-    let hot = [1., 0.15, 0.24];
     c.disc(p, 168., |c, x, y, _, _, d| {
         c.over(x, y, [0.024, 0.036, 0.044], (168. - d).clamp(0., 1.) * 0.9);
     });
@@ -918,7 +1197,7 @@ fn apex(
         let t = (dy.atan2(dx).to_degrees() - 142.).rem_euclid(360.);
         if t <= 256. {
             if d >= 114. && d <= 155. {
-                let col = if t > 195. { hot } else { AQUA };
+                let col = if t > 195. { pal.accent } else { pal.main };
                 let alpha = if t < rev {
                     0.33 + 0.18 * (d - 114.) / 41.
                 } else {
@@ -927,13 +1206,13 @@ fn apex(
                 c.over(x, y, col, alpha);
             }
             if d >= 159. && d <= 165. && (t % 4.5) < 2.35 {
-                c.over(x, y, WHITE, 0.76);
+                c.over(x, y, pal.detail, 0.76);
             }
             if d <= 114. && d >= 111. && t > 195. && t % 4.5 < 2.6 {
-                c.over(x, y, hot, 0.98);
+                c.over(x, y, pal.accent, 0.98);
             }
         } else if d > 159. && d < 164. {
-            c.over(x, y, WHITE, 0.68);
+            c.over(x, y, pal.detail, 0.68);
         }
     });
     for i in 0..=40 {
@@ -941,7 +1220,7 @@ fn apex(
         if i % 4 == 0 {
             let (s, t) = a.to_radians().sin_cos();
             c.text(
-                &[(&(i / 4).to_string(), WHITE)],
+                &[(&(i / 4).to_string(), pal.detail)],
                 170. + 134. * t,
                 163. + 134. * s,
                 1.02,
@@ -955,7 +1234,7 @@ fn apex(
                 if i % 2 == 0 { 128. } else { 133. },
                 142.,
                 1.,
-                WHITE,
+                pal.detail,
                 0.93,
             );
         }
@@ -967,7 +1246,7 @@ fn apex(
         114.,
         155.,
         1.7,
-        if rev >= 195. { hot } else { AQUA },
+        if rev >= 195. { pal.accent } else { pal.main },
         1.,
     );
     // Upper boost arc and its fixed scale.
@@ -978,18 +1257,22 @@ fn apex(
                 c.over(
                     x,
                     y,
-                    if a <= 90. * boost { AQUA } else { WHITE },
+                    if a <= 90. * boost {
+                        pal.main
+                    } else {
+                        pal.detail
+                    },
                     if a <= 90. * boost { 1. } else { 0.2 },
                 );
             }
             if (d - 87.).abs() < 1. {
-                c.over(x, y, WHITE, 0.95);
+                c.over(x, y, pal.detail, 0.95);
             }
         }
     });
-    turbo_icon(c, 170., 104.);
-    c.text(&[("0", WHITE)], 101., 113., 0.76, 0.);
-    c.text(&[("1", WHITE)], 239., 113., 0.76, 0.);
+    turbo_icon(c, 170., 104., pal.detail);
+    c.text(&[("0", pal.detail)], 101., 113., 0.76, 0.);
+    c.text(&[("1", pal.detail)], 239., 113., 0.76, 0.);
     // Chamfered digital segments.
     for (i, b) in format!("{:03}", speed.min(999)).bytes().enumerate() {
         let mask = [63, 6, 91, 79, 102, 109, 125, 7, 127, 111][(b - 48) as usize];
@@ -1024,20 +1307,20 @@ fn apex(
                     pt(len - 4.4, 4.4),
                     pt(-len + 4.4, 4.4),
                 ],
-                WHITE,
+                pal.detail,
                 if mask & (1 << j) != 0 { 1. } else { 0.095 },
             );
         }
     }
-    c.text(&[(unit, AQUA)], 170., 204., 1.04, 0.);
-    nitro_icon(c, 125., 235.);
+    c.text(&[(unit, pal.main)], 170., 204., 1.04, 0.);
+    nitro_icon(c, 125., 235., pal);
     for i in 0..12 {
         let x = 138. + 8.15 * i as f32;
         c.rrect(
             (x, 230.),
             (x + 6.4, 241.),
             1.4,
-            BLUE,
+            pal.near_main(BLUE),
             if nos * 12. > i as f32 { 1. } else { 0.19 },
             None,
         );
@@ -1053,11 +1336,11 @@ fn apex(
         (133., 316.),
         (96., 300.),
     ];
-    c.polygon_alpha(&panel, AQUA, 0.76);
-    c.rrect((107., 252.), (233., 254.), 1., WHITE, 0.68, None);
-    c.text(&[(gear, INK)], 170., 264., 3.02, 0.);
+    c.polygon_alpha(&panel, pal.main, 0.76);
+    c.rrect((107., 252.), (233., 254.), 1., pal.detail, 0.68, None);
+    c.text(&[(gear, ink_on(pal.main, INK))], 170., 264., 3.02, 0.);
     if rpm >= 7600. {
-        c.polygon(&[(207., 291.), (217., 273.), (227., 291.)], hot);
+        c.polygon(&[(207., 291.), (217., 273.), (227., 291.)], pal.accent);
     }
 }
 
@@ -1236,7 +1519,17 @@ fn launch_flash() {
     let frames: Vec<_> = (0..60).map(|i| light.step(i < 6, 0.02)).collect();
     assert!(frames[2] && !frames[10] && frames[15] && !frames[59]);
     let mut b = vec![0; (W * H * 4) as usize];
-    render(&mut b, (W, H), 19, "1", 3600., 0.6, 0.7, "KM/H");
+    render(
+        &mut b,
+        (W, H),
+        19,
+        "1",
+        3600.,
+        0.6,
+        0.7,
+        "KM/H",
+        &DEFAULT.palette(),
+    );
     tracking_icon(&mut b, (W, H), DEFAULT);
     for p in b.chunks_exact_mut(4) {
         p.swap(0, 2);
@@ -1256,7 +1549,7 @@ fn wheelspin_indicator_all_styles() {
             3 => apex,
             _ => render,
         };
-        paint(&mut b, dims, 19, "1", 3600., 0.6, 0.7, "KM/H");
+        paint(&mut b, dims, 19, "1", 3600., 0.6, 0.7, "KM/H", &l.palette());
         let before = b.clone();
         tracking_icon(&mut b, dims, l);
         let changed = b
@@ -1269,5 +1562,89 @@ fn wheelspin_indicator_all_styles() {
             p.swap(0, 2);
         }
         std::fs::write(format!("target/slip{style}.bgra"), b).unwrap();
+    }
+}
+
+#[test]
+fn colors_round_trip() {
+    for h in (0..360).step_by(7) {
+        for (s, v) in [(100, 100), (40, 100), (75, 60), (3, DARKEST)] {
+            let [a, b, c] = to_hsv(rgb((h, s, v)));
+            assert!((a - h as f32).abs() < 0.1 || s == 0);
+            assert!((b * 100. - s as f32).abs() < 0.1 && (c * 100. - v as f32).abs() < 0.1);
+        }
+    }
+    let mut l = DEFAULT;
+    assert!(!l.encode().contains("color_"));
+    for style in 0..STYLES.len() {
+        for slot in 0..SLOTS.len() {
+            l.colors[style][slot] = Some((30 * style as i32 + slot as i32, 80, 90));
+        }
+    }
+    assert_eq!(Layout::parse(&l.encode()), l);
+
+    let l = Layout::parse(
+        "color_BG_Apex_main=999 -5 0\ncolor_BG_Apex_accent=red\ncolor_BG_Apex_detail=1 2 3 4\ncolor_BG_Nope_main=1 2 30\n",
+    );
+    assert_eq!(l.colors[3], [Some((359, 0, DARKEST)), None, None]);
+    assert_eq!(l.colors[..3], DEFAULT.colors[..3]);
+}
+
+#[test]
+fn colors_reach_every_style() {
+    for style in 0..STYLES.len() as i32 {
+        let mut l = Layout { style, ..DEFAULT };
+        let dims = (l.width(), l.height());
+        let draw = |l: Layout| {
+            let mut b = vec![0; (dims.0 * dims.1 * 4) as usize];
+            let paint = match style {
+                1 => editor::pulse,
+                2 => frost,
+                3 => apex,
+                _ => render,
+            };
+            paint(
+                &mut b,
+                dims,
+                118,
+                "4",
+                8530.,
+                0.84,
+                0.65,
+                "KM/H",
+                &l.palette(),
+            );
+            b
+        };
+        let own = draw(l);
+        for slot in 0..SLOTS.len() {
+            let mut one = l;
+            one.slot = slot;
+            one.set_color((285, 90, 90));
+            let b = draw(one);
+            let changed = b
+                .chunks_exact(4)
+                .zip(own.chunks_exact(4))
+                .filter(|(a, b)| a != b)
+                .count();
+            assert!(changed > 200, "style {style} slot {slot}: {changed}");
+            // Colours change, shapes do not.
+            assert!(
+                b.chunks_exact(4)
+                    .zip(own.chunks_exact(4))
+                    .all(|(a, b)| a[3] == b[3])
+            );
+        }
+        for (slot, color) in [(0, (285, 90, 90)), (1, (45, 100, 100)), (2, (320, 25, 100))] {
+            l.slot = slot;
+            l.set_color(color);
+        }
+        let mut b = draw(l);
+        for p in b.chunks_exact_mut(4) {
+            p.swap(0, 2);
+        }
+        std::fs::write(format!("target/color{style}.bgra"), b).unwrap();
+        l.reset_colors();
+        assert_eq!(draw(l), own);
     }
 }

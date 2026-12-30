@@ -36,7 +36,7 @@ A customizable speedometer for **GTA VI on LARP 1.0.2.1**. Choose a dial, switch
 
 <img src="assets/editor.png" alt="F6 settings panel showing the Above Map preset and wheelspin toggle" width="320" align="right">
 
-Press **F6** to open the editor, even on foot. Use the mouse to select options and drag sliders, or use the keyboard.
+Press **F6** to open the editor, even on foot. Use the mouse to select options and drag sliders, or use the keyboard. While the editor is open, the game ignores the keyboard, mouse buttons and movement, and controllers. It continues to run, so stop the car first.
 
 | Key | Action |
 | --- | --- |
@@ -47,12 +47,35 @@ Press **F6** to open the editor, even on foot. Use the mouse to select options a
 | **Shift** + adjustment | Make finer adjustments |
 | **Page Up / Down** or **Numpad + / −** | Resize from 50% to 200% |
 | **U** | Switch units |
-| **Home** | Restore defaults |
+| **Home** | Restore defaults, including the colors of every style |
 | **Shift + F9** | Hide or show the overlay outside the editor |
+
+Xbox-type (XInput), DualSense and DualShock 4 controllers also work:
+
+| Xbox | PlayStation | Action |
+| --- | --- | --- |
+| Hold **R3**, press **View** | Hold **R3**, press **Create** / **Share** or the touchpad | Open or save and close |
+| **D-pad** or **left stick** up / down | Same | Previous / next setting |
+| **D-pad** or **left stick** left / right | Same | Adjust the highlighted option |
+| Hold **LB** | Hold **L1** | Make finer adjustments |
+| **A** | **Cross** | Press **Reset colors** when it is highlighted |
+| **B** | **Circle** | Save and close |
 
 <br clear="all">
 
 **Standard** starts in the bottom-right corner. **Above Map** centers a smaller display over the default minimap. Each preset saves its own scale and X/Y adjustments. If you use a custom HUD, fine-tune the position with the sliders.
+
+### Colors
+
+The **Colors** panel in the editor recolors the selected style. Each style keeps its own colors. Pick a part, then set its hue, saturation and brightness.
+
+| Part | What it colors |
+| --- | --- |
+| **Main** | Markings, units and most labels, or the RPM bar and ring |
+| **Accent** | Needles and the redline |
+| **Detail** | White parts, such as the speed digits or the plate behind them |
+
+**Reset colors** restores the selected style only. With the keyboard, reach it with **Tab** and press **←** or **→**. Colors are saved in `bgstreesracingspeedo.ini` when you close the editor.
 
 ## Reading the gauges
 
@@ -64,7 +87,9 @@ Press **F6** to open the editor, even on foot. Use the mouse to select options a
 
 ## Troubleshooting
 
-**Tab opens the weapon wheel or the mouse is locked**
+**The mouse is locked in the editor, or keys still reach the game**
+
+Check `bgstreesracingspeedo.log` beside the DLL. The `input hooks` line shows `true` for each kind of input the mod can read and block.
 
 With TrueKeys 0.6.3, find the existing `[options]` section in `truekeys.ini`, set the following value and restart the game.
 
@@ -73,7 +98,7 @@ With TrueKeys 0.6.3, find the existing `[options]` section in `truekeys.ini`, se
 overlay_key = F6
 ```
 
-TrueKeys uses F6 to release the cursor and suspend gameplay keys and clicks. Other input systems may still pass controls through to the game. Restore the previous value if you uninstall the mod.
+TrueKeys uses F6 to release the cursor and suspend gameplay keys and clicks. Restore the previous value if you uninstall the mod.
 
 **The overlay is missing**
 
