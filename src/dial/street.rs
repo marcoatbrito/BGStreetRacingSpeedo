@@ -1,0 +1,1241 @@
+#[path = "editor.rs"]
+mod editor;
+use super::{Canvas, Rgb};
+
+use std::{sync::Mutex, time::Instant};
+const STYLES: [&str; 4] = ["BG_Standard", "BG_Pulse", "BG_Frost", "BG_Apex"];
+const W: u32 = 480;
+const H: u32 = 340;
+const ICE: Rgb = [0.39, 0.98, 1.];
+const RED: Rgb = [1., 0.17, 0.14];
+const INK: Rgb = [0.045, 0.065, 0.11];
+const WHITE: Rgb = [0.97, 0.99, 1.];
+type Point = (f32, f32);
+fn spoke(c: &mut Canvas, p: Point, a: f32, r: f32, end: f32, w: f32, col: Rgb, alpha: f32) {
+    let (s, t) = a.to_radians().sin_cos();
+    let pt = |d: f32, h: f32| (p.0 + t * d - s * h, p.1 + s * d + t * h);
+    c.polygon_alpha(&[pt(r, w), pt(end, w), pt(end, -w), pt(r, -w)], col, alpha);
+}
+fn needle(c: &mut Canvas, p: Point, a: f32, len: f32, w: f32) {
+    c.disc(p, w * 3.6, |c, x, y, _, _, d| {
+        c.over(x, y, INK, (w * 3.6 - d).clamp(0., 1.))
+    });
+    let (s, t) = a.to_radians().sin_cos();
+    let pt = |d: f32, h: f32| (p.0 + t * d - s * h, p.1 + s * d + t * h);
+    c.polygon(
+        &[
+            pt(-5. * w, w),
+            pt(len, 0.85),
+            pt(len, -0.85),
+            pt(-5. * w, -w),
+        ],
+        RED,
+    );
+}
+fn render(
+    buf: &mut [u8],
+    dims: (u32, u32),
+    speed: u32,
+    gear: &str,
+    rpm: f32,
+    nos: f32,
+    boost: f32,
+    unit: &str,
+) {
+    buf.fill(0);
+    let c = &mut Canvas::new(buf, dims.0 as i32, dims.1 as i32);
+    c.scale = dims.0 as f32 / W as f32;
+    let p = (300., 173.);
+    c.disc(p, 169., |c, x, y, _, _, d| {
+        c.over(x, y, INK, 0.43 * ((169. - d) / 30.).clamp(0., 1.))
+    });
+    for i in 0..=20 {
+        let a = 150. + 12. * i as f32;
+        if i >= 15 && i < 20 {
+            for j in 0..12 {
+                spoke(c, p, a + j as f32, 147., 162., 1.48, RED, 0.52);
+            }
+        }
+        let major = i % 2 == 0;
+        let r = if major { 135. } else { 146. };
+        spoke(c, p, a, r, 160., 4., ICE, 0.13);
+        spoke(c, p, a, r, 160., if major { 1.95 } else { 1. }, ICE, 1.);
+        if major {
+            let (s, t) = a.to_radians().sin_cos();
+            c.text(
+                &[(&(i / 2).to_string(), ICE)],
+                p.0 + 111. * t,
+                p.1 + 111. * s - 9.,
+                1.32,
+                0.,
+            );
+        }
+    }
+    c.text(&[("RPM", ICE)], 300., 102., 1., 0.);
+    c.text(&[("x1000", ICE)], 300., 120., 0.72, 0.);
+    needle(c, p, 150. + rpm * 0.024, 154., 5.);
+    c.text(&[(gear, RED)], 300., 200., 2.15, 0.);
+    c.rrect((226., 240.), (374., 308.), 10., WHITE, 0.32, None);
+    c.rrect((230., 244.), (370., 304.), 7., WHITE, 0.98, None);
+    for (i, b) in format!("{:03}", speed.min(999)).bytes().enumerate() {
+        let mask = [63, 6, 91, 79, 102, 109, 125, 7, 127, 111][(b - 48) as usize];
+        let x = 262. + 38. * i as f32;
+        for (j, (u, v, a)) in [
+            (0., -21., 0.),
+            (13., -10.5, 90.),
+            (13., 10.5, 90.),
+            (0., 21., 0.),
+            (-13., 10.5, 90.),
+            (-13., -10.5, 90.),
+            (0., 0., 0.),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let l = if a == 0. { 12. } else { 9.5 };
+            spoke(
+                c,
+                (x + u, 274. + v),
+                a,
+                -l,
+                l,
+                2.7,
+                INK,
+                if mask & (1 << j) != 0 { 0.92 } else { 0.075 },
+            );
+        }
+    }
+    c.text(&[(unit, ICE)], 300., 315., 1.16, 0.);
+    for (y, label, value) in [(103., "N2O", nos), (254., "BOOST", boost)] {
+        let q = (67., y);
+        c.disc(q, 64., |c, x, y, _, _, d| {
+            c.over(x, y, INK, 0.46 * ((64. - d) / 10.).clamp(0., 1.))
+        });
+        if label == "N2O" {
+            for j in 0..224 {
+                if j % 45 < 42 {
+                    spoke(
+                        c,
+                        q,
+                        158. + j as f32,
+                        52.,
+                        59.,
+                        0.56,
+                        if j < 25 { ICE } else { WHITE },
+                        1.,
+                    );
+                }
+            }
+        } else {
+            for j in 0..=16 {
+                spoke(
+                    c,
+                    q,
+                    150. + 15. * j as f32,
+                    if j % 4 == 0 { 44. } else { 51. },
+                    57.,
+                    1.5,
+                    if j == 0 || j == 16 { ICE } else { WHITE },
+                    1.,
+                );
+            }
+        }
+        needle(
+            c,
+            q,
+            if label == "N2O" {
+                158. + 224. * value
+            } else {
+                150. + 240. * value
+            },
+            54.,
+            2.6,
+        );
+        if label == "BOOST" {
+            boost_face(c, q);
+        } else {
+            nitro_icon(c, q.0, q.1 - 28.);
+        }
+        c.text(
+            &[(label, ICE)],
+            67.,
+            y + if label == "BOOST" { 37. } else { 40. },
+            if label == "BOOST" { 0.9 } else { 1. },
+            0.,
+        );
+    }
+}
+use std::sync::atomic::{AtomicBool, Ordering};
+static W_DOWN: AtomicBool = AtomicBool::new(false);
+
+// Once W is used, ignore residual transmission throttle until the vehicle changes.
+#[derive(Default)]
+struct BoostInput {
+    keyboard: bool,
+}
+impl BoostInput {
+    fn target(&mut self, w: bool, throttle: f32) -> f32 {
+        self.keyboard |= w;
+        if self.keyboard {
+            u8::from(w) as f32
+        } else {
+            throttle
+        }
+    }
+}
+#[test]
+fn coast_with_stale_full_throttle() {
+    let mut input = BoostInput::default();
+    assert_eq!(input.target(false, 0.42), 0.42);
+    let mut level = 0.;
+    for _ in 0..120 {
+        level = pressure(level, input.target(true, 0.), 1. / 60.);
+    }
+    assert!(level > 0.99);
+    for _ in 0..30 {
+        let next = pressure(level, input.target(false, 1.), 1. / 60.);
+        assert!(next < level);
+        level = next;
+    }
+    assert!(level < 0.03);
+    assert!(pressure(level, input.target(true, 0.), 1. / 60.) > level);
+}
+fn pressure(old: f32, gas: f32, dt: f32) -> f32 {
+    let tau = if gas > old { 0.24 } else { 0.14 };
+    old + (gas - old) * (1. - (-dt / tau).exp())
+}
+
+pub struct Frame<'a> {
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
+    pub dst_w: u32,
+    pub dst_h: u32,
+    pub rgba: &'a [u8],
+    pub changed: bool,
+}
+#[derive(Default)]
+pub struct SpeedoCanvas {
+    buf: Vec<u8>,
+    last: Option<Instant>,
+    car: Option<u32>,
+    boost: f32,
+    input: BoostInput,
+    shift: ShiftDip,
+    slip: SlipLight,
+    rpm: f32,
+    previous: Option<Layout>,
+    composite: Vec<u8>,
+    size: (u32, u32),
+}
+pub fn visible(base: usize) -> bool {
+    let l = layout();
+    base != 0 && !l.hidden && (l.edit || crate::read_mem::<u8>(base + 0x856_87f7) == Some(1))
+}
+impl SpeedoCanvas {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn draw(&mut self, sw: u32, sh: u32, base: usize) -> Option<Frame<'_>> {
+        let l = layout();
+        if l.hidden
+            || sw == 0
+            || sh == 0
+            || (!l.edit && !unsafe { crate::telemetry::gameplay_view(base) }.0)
+        {
+            return None;
+        }
+        let (rw, rh) = if l.edit {
+            editor::dimensions(sw, sh)
+        } else {
+            (sw, sh)
+        };
+        let (dw, dh, _, _) = l.rect(rw, rh);
+        let dims = if dw > 1440 {
+            (1440, l.height() * 1440 / l.width())
+        } else {
+            (dw.max(1), dh.max(1))
+        };
+        let now = Instant::now();
+        let dt = self
+            .last
+            .map_or(1., |t| now.duration_since(t).as_secs_f32());
+        let changed = dt >= 0.015 || self.previous != Some(l) || self.size != (sw, sh);
+        if changed {
+            let live = if !l.edit || crate::read_mem::<u8>(base + 0x856_87f7) == Some(1) {
+                crate::telemetry::instruments(base).and_then(|(car, gear, rpm, gas, veh)| {
+                    let speed =
+                        crate::read_mem::<f32>(base + 0x9e2_a960).filter(|v| v.is_finite())?;
+                    let nos = crate::read_mem::<f32>(base + 0x74d_fc8c)
+                        .filter(|v| v.is_finite())
+                        .unwrap_or(0.)
+                        .clamp(0., 1.);
+                    Some((car, gear, rpm, gas, speed, nos, veh))
+                })
+            } else {
+                None
+            };
+            let (car, gear, rpm, gas, speed, nos, veh) =
+                live.or_else(|| l.edit.then(|| (u32::MAX, "N".into(), 0., 0., 0., 0., 0)))?;
+            if self.car != Some(car) || dt > 0.5 {
+                self.rpm = rpm;
+                self.boost = 0.;
+                self.shift = ShiftDip::default();
+                self.slip = SlipLight::default();
+            }
+            if self.car != Some(car) {
+                self.input = BoostInput::default();
+            }
+            self.car = Some(car);
+            let gas = self.input.target(W_DOWN.load(Ordering::Relaxed), gas);
+            let target = self.shift.target(&gear, rpm, gas, dt);
+            self.boost = shift_pressure(self.boost, target, gas, dt.min(0.1));
+            self.rpm += (rpm - self.rpm) * (1. - (-dt / 0.062).exp());
+            self.buf.resize((dims.0 * dims.1 * 4) as usize, 0);
+
+            let paint = match l.style {
+                1 => editor::pulse,
+                2 => frost,
+                3 => apex,
+                _ => render,
+            };
+            paint(
+                &mut self.buf,
+                dims,
+                l.speed(speed),
+                &gear,
+                self.rpm,
+                nos,
+                self.boost,
+                if l.mph { "MPH" } else { "KM/H" },
+            );
+
+            let enabled = l.tracking && l.style == 0;
+            let spin = enabled
+                && veh != 0
+                && gas > 0.05
+                && speed.abs() < 16.67
+                && crate::telemetry::wheelspin(base, car, veh) == Some(true);
+            let blink = self.slip.step(spin, dt.min(0.05));
+            if enabled && (blink || l.edit && l.focus == 6) {
+                tracking_icon(&mut self.buf, dims);
+            }
+            self.size = (sw, sh);
+            self.last = Some(now);
+            self.previous = Some(l);
+        }
+
+        if l.edit {
+            let (w, h) = if changed {
+                editor::compose(&mut self.composite, &self.buf, l, sw, sh)
+            } else {
+                editor::dimensions(sw, sh)
+            };
+            return Some(Frame {
+                x: 0,
+                y: 0,
+                w,
+                h,
+                dst_w: sw,
+                dst_h: sh,
+                rgba: &self.composite,
+                changed,
+            });
+        }
+        let (dst_w, dst_h, x, y) = l.rect(sw, sh);
+        Some(Frame {
+            x,
+            y,
+            w: dims.0,
+            h: dims.1,
+            dst_w,
+            dst_h,
+            rgba: &self.buf,
+            changed,
+        })
+    }
+}
+#[test]
+fn street_preview() {
+    let mut buf = vec![0; (W * H * 4) as usize];
+    render(&mut buf, (W, H), 86, "3", 4250., 0.83, 0.69, "KM/H");
+    std::fs::write("target/preview.rgba", buf).unwrap();
+    let b = pressure(0., 1., 0.24);
+    assert!(b > 0.6 && b < 0.7 && pressure(b, 0., 0.14) < 0.25);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Layout {
+    x: i32,
+    y: i32,
+    zoom: i32,
+    above: bool,
+    tracking: bool,
+    other: (i32, i32, i32),
+    edit: bool,
+    hidden: bool,
+    style: i32,
+    mph: bool,
+    focus: i32,
+    pointer: Option<(i32, i32)>,
+}
+const DEFAULT: Layout = Layout {
+    x: 986,
+    y: 968,
+    zoom: 100,
+    above: false,
+    tracking: true,
+    other: (500, 500, 100),
+    edit: false,
+    hidden: false,
+    style: 0,
+    mph: false,
+    focus: 0,
+    pointer: None,
+};
+static LAYOUT: Mutex<Layout> = Mutex::new(DEFAULT);
+pub(crate) fn layout() -> Layout {
+    *LAYOUT.lock().unwrap_or_else(|e| e.into_inner())
+}
+impl Layout {
+    fn select(&mut self, back: bool) {
+        self.focus = (self.focus + if back { 6 } else { 1 }) % 7;
+    }
+    fn position(&mut self, above: bool) {
+        if above != self.above {
+            let old = (self.x, self.y, self.zoom);
+            (self.x, self.y, self.zoom) = self.other;
+            self.other = old;
+            self.above = above;
+        }
+    }
+    fn adjust(&mut self, dir: i32, fine: bool) {
+        if dir == 0 {
+            return;
+        }
+        let delta = dir * if fine { 1 } else { 5 };
+        match self.focus {
+            0 => self.style = (self.style + dir).rem_euclid(STYLES.len() as i32),
+            1 => self.mph = dir > 0,
+            2 => self.zoom = (self.zoom + delta).clamp(50, 200),
+            3 => self.x = (self.x + delta).clamp(0, 1000),
+            5 => self.position(dir > 0),
+            6 => self.tracking = dir > 0,
+            4 => self.y = (self.y + delta).clamp(0, 1000),
+            _ => {}
+        }
+    }
+
+    fn width(self) -> u32 {
+        if self.style == 3 { 340 } else { W }
+    }
+    fn height(self) -> u32 {
+        if self.style == 1 { 204 } else { H }
+    }
+    fn speed(self, v: f32) -> u32 {
+        (v.abs() * if self.mph { 2.2369363 } else { 3.6 }).round() as u32
+    }
+
+    pub(crate) fn rect(self, sw: u32, sh: u32) -> (u32, u32, u32, u32) {
+        if self.above {
+            // Default minimap in a 1440p frame: centre 232px from left, top 257px from bottom.
+            let u = sh as f32 / 1440.;
+            let scale = (350. / self.width() as f32).min(150. / self.height() as f32)
+                * self.zoom as f32
+                / 100.;
+            let w = (self.width() as f32 * scale * u).round().min(sw as f32) as u32;
+            let h = (self.height() as f32 * scale * u).round().min(sh as f32) as u32;
+            let x = (232. + (self.x - 500) as f32 * 0.4) * u - w as f32 / 2.;
+            let y = sh as f32 - (281. - (self.y - 500) as f32 * 0.4) * u - h as f32;
+            return (
+                w,
+                h,
+                x.round().clamp(0., (sw - w) as f32) as u32,
+                y.round().clamp(0., (sh - h) as f32) as u32,
+            );
+        }
+        let k = (sh as f32 / 1440. * self.zoom as f32 / 100.).min(sw as f32 / self.width() as f32);
+        let w = ((self.width() as f32 * k).round() as u32).min(sw);
+        let h = ((self.height() as f32 * k).round() as u32).min(sh);
+        (
+            w,
+            h,
+            (sw - w) * self.x as u32 / 1000,
+            (sh - h) * self.y as u32 / 1000,
+        )
+    }
+    fn parse(s: &str) -> Self {
+        let mut l = DEFAULT;
+        let mut above = false;
+        for line in s.lines() {
+            if let Some((key, value)) = line.split_once('=') {
+                match key.trim() {
+                    "style" => {
+                        l.style = match value.trim() {
+                            "SRPulse" | "BG_Pulse" => 1,
+                            "SRFrost" | "BG_Frost" => 2,
+                            "BG_Apex" => 3,
+                            _ => 0,
+                        }
+                    }
+                    "tracking_control_icon" => l.tracking = value.trim() != "off",
+                    "position" => above = value.trim() == "Above Map",
+                    "units" => l.mph = value.trim() == "MPH",
+                    _ => {}
+                }
+            }
+            if let Some((key, val)) = line.split_once('=')
+                && let Ok(v) = val.trim().parse::<i32>()
+            {
+                match key.trim() {
+                    "x" => l.x = v.clamp(0, 1000),
+                    "y" => l.y = v.clamp(0, 1000),
+                    "map_x" => l.other.0 = v.clamp(0, 1000),
+                    "map_y" => l.other.1 = v.clamp(0, 1000),
+                    "map_scale" => l.other.2 = v.clamp(50, 200),
+                    "scale" => l.zoom = v.clamp(50, 200),
+                    _ => {}
+                }
+            }
+        }
+        l.position(above);
+        l
+    }
+    fn encode(self) -> String {
+        let mut l = self;
+        l.position(false);
+        format!(
+            "x={}\ny={}\nscale={}\nmap_x={}\nmap_y={}\nmap_scale={}\nposition={}\nstyle={}\nunits={}\ntracking_control_icon={}\n",
+            l.x,
+            l.y,
+            l.zoom,
+            l.other.0,
+            l.other.1,
+            l.other.2,
+            if self.above { "Above Map" } else { "Standard" },
+            STYLES[self.style as usize],
+            if self.mph { "MPH" } else { "KM/H" },
+            if self.tracking { "on" } else { "off" }
+        )
+    }
+}
+#[cfg(windows)]
+pub(crate) fn controls(dir: &std::path::Path) {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetCursorPos(p: *mut [i32; 2]) -> i32;
+        fn ScreenToClient(window: *mut std::ffi::c_void, p: *mut [i32; 2]) -> i32;
+        fn GetClientRect(window: *mut std::ffi::c_void, r: *mut [i32; 4]) -> i32;
+        fn GetAsyncKeyState(key: i32) -> i16;
+        fn GetForegroundWindow() -> *mut std::ffi::c_void;
+        fn GetWindowThreadProcessId(window: *mut std::ffi::c_void, pid: *mut u32) -> u32;
+    }
+    let path = dir.join("bgstreesracingspeedo.ini");
+    let mut cur = Layout::parse(&std::fs::read_to_string(&path).unwrap_or_default());
+    let mut prev = [false; 7];
+    let mut held = (0, 0);
+    let mut drag = None;
+    let mut next = Instant::now();
+    let mut maintain = Instant::now();
+    loop {
+        let now = Instant::now();
+        if now >= maintain {
+            unsafe { crate::win::d3d12_overlay::maintain() };
+            maintain = now + std::time::Duration::from_secs(1);
+        }
+        let mut pid = 0;
+        unsafe {
+            GetWindowThreadProcessId(GetForegroundWindow(), &mut pid);
+        }
+        let key = |k| pid == std::process::id() && unsafe { GetAsyncKeyState(k) } < 0;
+        W_DOWN.store(key(0x57), Ordering::Relaxed);
+        let keys = [
+            key(0x75),
+            key(0x78) && key(0x10),
+            key(0x24),
+            key(0x10),
+            key(0x09),
+            key(0x55),
+            key(1),
+        ];
+        if keys[0] && !prev[0] {
+            cur.edit = !cur.edit;
+            cur.hidden = false;
+            cur.focus = 0;
+            cur.pointer = None;
+            drag = None;
+            if !cur.edit
+                && let Err(e) = std::fs::write(&path, cur.encode())
+            {
+                crate::log(&format!("bgstreesracingspeedo save failed {e}"));
+            }
+        }
+        if keys[1] && !prev[1] && !cur.edit {
+            cur.hidden = !cur.hidden;
+            crate::log(if cur.hidden {
+                "bgstreesracingspeedo off"
+            } else {
+                "bgstreesracingspeedo on"
+            });
+        }
+        if cur.edit {
+            if keys[2] && !prev[2] {
+                cur = Layout {
+                    edit: true,
+                    ..DEFAULT
+                };
+            }
+
+            if keys[4] && !prev[4] {
+                cur.select(keys[3]);
+                drag = None;
+            }
+            if keys[5] && !prev[5] {
+                cur.focus = 1;
+                cur.mph = !cur.mph;
+            }
+            cur.pointer = None;
+            if pid == std::process::id() {
+                unsafe {
+                    let hwnd = GetForegroundWindow();
+                    let mut p = [0; 2];
+                    let mut r = [0; 4];
+                    if GetClientRect(hwnd, &mut r) != 0
+                        && r[2] > 0
+                        && r[3] > 0
+                        && GetCursorPos(&mut p) != 0
+                        && ScreenToClient(hwnd, &mut p) != 0
+                    {
+                        let (w, h) = editor::dimensions(r[2] as u32, r[3] as u32);
+                        cur.pointer = Some((p[0] * w as i32 / r[2], p[1] * h as i32 / r[3]));
+                    }
+                }
+            }
+            editor::interact(&mut cur, &mut drag, keys[6], keys[6] && !prev[6]);
+
+            let dx = key(0x27) as i32 - key(0x25) as i32;
+            let dy = if cur.focus == 4 {
+                key(0x28) as i32 - key(0x26) as i32
+            } else {
+                0
+            };
+            let dz = (key(0xbb) || key(0x6b) || key(0x21)) as i32
+                - (key(0xbd) || key(0x6d) || key(0x22)) as i32;
+            let input = ((dx + dy).clamp(-1, 1), dz);
+            let fresh = input != held;
+            if input != (0, 0) && (fresh || now >= next) {
+                if dz != 0 {
+                    cur.focus = 2;
+                }
+                cur.adjust(if dz != 0 { dz } else { input.0 }, keys[3]);
+                next = now
+                    + std::time::Duration::from_millis(if fresh {
+                        260
+                    } else if cur.focus == 2 {
+                        95
+                    } else {
+                        32
+                    });
+            }
+            held = input;
+        } else {
+            held = (0, 0);
+        }
+        prev = keys;
+        *LAYOUT.lock().unwrap_or_else(|e| e.into_inner()) = cur;
+        std::thread::sleep(std::time::Duration::from_millis(12));
+    }
+}
+#[test]
+fn placement() {
+    for x in [0, 500, 1000] {
+        for y in [0, 500, 1000] {
+            for zoom in [50, 100, 200] {
+                let l = Layout {
+                    x,
+                    y,
+                    zoom,
+                    ..DEFAULT
+                };
+                assert_eq!(Layout::parse(&l.encode()), l);
+                for (sw, sh) in [(1280, 720), (2560, 1440), (3840, 2160), (3440, 1440)] {
+                    let (w, h, left, top) = l.rect(sw, sh);
+                    assert!(w + left <= sw && h + top <= sh);
+                }
+            }
+        }
+    }
+}
+
+const BLUE: Rgb = [0.58, 0.86, 1.];
+fn frost(
+    buf: &mut [u8],
+    dims: (u32, u32),
+    speed: u32,
+    gear: &str,
+    rpm: f32,
+    nos: f32,
+    boost: f32,
+    unit: &str,
+) {
+    buf.fill(0);
+    let c = &mut Canvas::new(buf, dims.0 as i32, dims.1 as i32);
+    c.scale = dims.0 as f32 / W as f32;
+    let p = (298., 155.);
+    let hot = [1., 0.24, 0.13];
+    c.disc(p, 151., |c, x, y, _, _, d| {
+        c.over(x, y, INK, 0.26 * ((150. - d) / 32.).clamp(0., 1.))
+    });
+    for i in 0..=20 {
+        let a = 150. + 12. * i as f32;
+        let col = if i >= 16 { hot } else { BLUE };
+        let start = if i % 2 == 0 { 124. } else { 136. };
+        spoke(c, p, a, start - 2., 149., 4.4, col, 0.12);
+        spoke(
+            c,
+            p,
+            a,
+            start,
+            147.,
+            if i % 2 == 0 { 2.1 } else { 1.25 },
+            col,
+            1.,
+        );
+        if i % 2 == 0 {
+            let (s, t) = a.to_radians().sin_cos();
+            let x = p.0 + 104. * t;
+            let y = p.1 + 104. * s - 10.;
+            let n = (i / 2).to_string();
+            c.text(&[(&n, INK)], x + 1., y + 1.6, 1.4, 0.);
+            c.text(&[(&n, col)], x, y, 1.4, 0.);
+        }
+    }
+    c.text(&[("RPM", BLUE)], 298., 78., 1., 0.);
+    c.text(&[("x1000", WHITE)], 298., 95., 0.72, 0.);
+    let a = 150. + rpm * 0.024;
+    for i in 1..=6 {
+        spoke(c, p, a, 0., 134., i as f32 * 1.55, hot, 0.085);
+    }
+    needle(c, p, a, 134., 3.7);
+    spoke(c, p, a, 12., 131., 1.1, [1., 0.55, 0.28], 1.);
+    c.disc(p, 13., |c, x, y, _, _, d| {
+        c.over(x, y, hot, (1.5 - (d - 11.).abs()).clamp(0., 1.))
+    });
+    c.text(&[(gear, hot)], 298., 192., 1.95, 0.);
+    for i in 1..=5 {
+        let q = i as f32 * 1.3;
+        c.rrect(
+            (222. - q, 239. - q),
+            (374. + q, 291. + q),
+            8. + q,
+            BLUE,
+            0.085,
+            None,
+        );
+    }
+    c.rrect((222., 239.), (374., 291.), 8., [0.39, 0.76, 1.], 0.97, None);
+    c.rrect((223., 240.), (373., 290.), 7., WHITE, 0.45, Some(1.));
+    c.text(
+        &[(&speed.to_string(), [0.025, 0.13, 0.36])],
+        298.,
+        247.,
+        2.55,
+        0.,
+    );
+    c.text(&[(unit, BLUE)], 298., 303., 1.13, 0.);
+    for (y, label, value) in [(116., "BOOST", boost), (257., "N2O", nos)] {
+        let q = (72., y);
+        c.disc(q, 58., |c, x, y, _, _, d| {
+            c.over(x, y, INK, 0.36 * ((58. - d) / 13.).clamp(0., 1.))
+        });
+        c.ring(q, 46., 56., None, |c, x, y, dx, dy, d| {
+            let t = (dy.atan2(dx).to_degrees() - 153.).rem_euclid(360.);
+            if t <= 234. {
+                let col = if t < 25. {
+                    hot
+                } else if t < 234. * value {
+                    WHITE
+                } else {
+                    BLUE
+                };
+                let edge = (3.35 - (d - 51.).abs()).clamp(0., 1.);
+                c.over(
+                    x,
+                    y,
+                    col,
+                    edge * if t < 234. * value || t < 25. {
+                        1.
+                    } else {
+                        0.56
+                    },
+                );
+            }
+        });
+        needle(c, q, 153. + 234. * value, 47., 2.1);
+        if label == "BOOST" {
+            boost_face(c, q);
+        } else {
+            nitro_icon(c, q.0, q.1 - 28.);
+        }
+        c.text(
+            &[(label, WHITE)],
+            72.,
+            y + if label == "BOOST" { 37. } else { 31. },
+            if label == "BOOST" { 0.98 } else { 1.1 },
+            0.,
+        );
+    }
+}
+#[test]
+fn frost_and_scale() {
+    let old = Layout::parse("style=SRPulse");
+    assert_eq!(old.style, 1);
+    for style in 0..STYLES.len() as i32 {
+        let l = Layout { style, ..DEFAULT };
+        assert_eq!(Layout::parse(&l.encode()), l);
+        for w in [180, 480, 720, 960] {
+            let h = w * l.height() / l.width();
+            let mut b = vec![0; (w * h * 4) as usize];
+            let paint = match style {
+                1 => editor::pulse,
+                2 => frost,
+                3 => apex,
+                _ => render,
+            };
+            paint(&mut b, (w, h), 118, "4", 4530., 0.84, 0.65, "KM/H");
+            assert!(b.chunks_exact(4).any(|p| p[3] > 200));
+            if w == 480 {
+                for px in b.chunks_exact_mut(4) {
+                    px.swap(0, 2);
+                }
+                std::fs::write(format!("target/style{style}.bgra"), b).unwrap();
+            }
+        }
+    }
+}
+
+// Draw after the needle so the turbo remains legible at half boost.
+fn boost_face(c: &mut Canvas, (x, y): Point) {
+    for (dx, label) in [(-32., "0"), (32., "1")] {
+        c.text(&[(label, INK)], x + dx + 0.9, y + 22., 0.96, 0.);
+        c.text(&[(label, WHITE)], x + dx, y + 21., 0.96, 0.);
+    }
+    turbo_icon(c, x, y - 28.);
+}
+fn turbo_icon(c: &mut Canvas, x: f32, y: f32) {
+    let p = (x, y);
+    c.disc(p, 10., |c, i, j, _, _, d| {
+        c.over(i, j, INK, 0.86 * (10. - d).clamp(0., 1.))
+    });
+    c.ring(p, 6., 10., None, |c, i, j, _, _, d| {
+        c.over(i, j, WHITE, (1.6 - (d - 8.).abs()).clamp(0., 1.))
+    });
+    for (a, b, d, e) in [
+        (-13., -9., 0., -7.),
+        (-13., -5., -6., -3.),
+        (0., 7., 13., 9.),
+        (6., 3., 13., 5.),
+    ] {
+        c.rrect((x + a, y + b), (x + d, y + e), 0.6, WHITE, 1., None);
+    }
+    for i in 0..6 {
+        let a = (i as f32 * 60.).to_radians();
+        let pt = |r: f32, t: f32| (x + r * (a + t).cos(), y + r * (a + t).sin());
+        c.polygon(
+            &[pt(1., 0.), pt(5.3, 0.18), pt(4.6, 0.68), pt(1., 0.72)],
+            WHITE,
+        );
+    }
+    c.disc(p, 2., |c, i, j, _, _, d| {
+        c.over(i, j, WHITE, (2. - d).clamp(0., 1.))
+    });
+}
+
+fn nitro_icon(c: &mut Canvas, x: f32, y: f32) {
+    let blue = [0.53, 0.83, 1.];
+    c.rrect(
+        (x - 6.7, y - 9.),
+        (x + 6.7, y + 14.),
+        5.,
+        INK,
+        0.48,
+        Some(1.),
+    );
+    c.rrect((x - 2., y - 13.), (x + 2., y - 6.), 1., blue, 0.82, None);
+    c.rrect((x - 3., y - 14.), (x + 3., y - 11.5), 0.9, BLUE, 0.82, None);
+    c.rrect((x - 5.5, y - 8.), (x + 5.5, y + 13.), 5., blue, 0.82, None);
+    c.rrect(
+        (x - 5.5, y + 10.),
+        (x + 5.5, y + 13.),
+        1.5,
+        blue,
+        0.65,
+        None,
+    );
+    c.rrect(
+        (x - 4.4, y - 4.),
+        (x - 3.2, y + 10.),
+        0.6,
+        WHITE,
+        0.42,
+        None,
+    );
+    c.polygon(
+        &[
+            (x + 1.6, y - 4.),
+            (x - 3.2, y + 3.4),
+            (x, y + 3.4),
+            (x - 1.1, y + 9.),
+            (x + 3.5, y + 1.),
+            (x + 0.6, y + 1.),
+        ],
+        INK,
+    );
+}
+
+const AQUA: Rgb = [0.35, 0.98, 0.94];
+fn apex(
+    buf: &mut [u8],
+    dims: (u32, u32),
+    speed: u32,
+    gear: &str,
+    rpm: f32,
+    nos: f32,
+    boost: f32,
+    unit: &str,
+) {
+    buf.fill(0);
+    let c = &mut Canvas::new(buf, dims.0 as i32, dims.1 as i32);
+    c.scale = dims.0 as f32 / 340.;
+    let p = (170., 170.);
+    let rev = rpm.clamp(0., 10000.) * 0.0256;
+    let hot = [1., 0.15, 0.24];
+    c.disc(p, 168., |c, x, y, _, _, d| {
+        c.over(x, y, [0.024, 0.036, 0.044], (168. - d).clamp(0., 1.) * 0.9);
+    });
+    c.ring(p, 111., 168., None, |c, x, y, dx, dy, d| {
+        let t = (dy.atan2(dx).to_degrees() - 142.).rem_euclid(360.);
+        if t <= 256. {
+            if d >= 114. && d <= 155. {
+                let col = if t > 195. { hot } else { AQUA };
+                let alpha = if t < rev {
+                    0.33 + 0.18 * (d - 114.) / 41.
+                } else {
+                    0.045
+                };
+                c.over(x, y, col, alpha);
+            }
+            if d >= 159. && d <= 165. && (t % 4.5) < 2.35 {
+                c.over(x, y, WHITE, 0.76);
+            }
+            if d <= 114. && d >= 111. && t > 195. && t % 4.5 < 2.6 {
+                c.over(x, y, hot, 0.98);
+            }
+        } else if d > 159. && d < 164. {
+            c.over(x, y, WHITE, 0.68);
+        }
+    });
+    for i in 0..=40 {
+        let a = 142. + 6.4 * i as f32;
+        if i % 4 == 0 {
+            let (s, t) = a.to_radians().sin_cos();
+            c.text(
+                &[(&(i / 4).to_string(), WHITE)],
+                170. + 134. * t,
+                163. + 134. * s,
+                1.02,
+                0.,
+            );
+        } else {
+            spoke(
+                c,
+                p,
+                a,
+                if i % 2 == 0 { 128. } else { 133. },
+                142.,
+                1.,
+                WHITE,
+                0.93,
+            );
+        }
+    }
+    spoke(
+        c,
+        p,
+        142. + rev,
+        114.,
+        155.,
+        1.7,
+        if rev >= 195. { hot } else { AQUA },
+        1.,
+    );
+    // Upper boost arc and its fixed scale.
+    c.ring(p, 84., 100., None, |c, x, y, dx, dy, d| {
+        let a = dx.atan2(-dy).to_degrees() + 45.;
+        if (0.0..=90.).contains(&a) {
+            if (d - 95.).abs() < 3.8 {
+                c.over(
+                    x,
+                    y,
+                    if a <= 90. * boost { AQUA } else { WHITE },
+                    if a <= 90. * boost { 1. } else { 0.2 },
+                );
+            }
+            if (d - 87.).abs() < 1. {
+                c.over(x, y, WHITE, 0.95);
+            }
+        }
+    });
+    turbo_icon(c, 170., 104.);
+    c.text(&[("0", WHITE)], 101., 113., 0.76, 0.);
+    c.text(&[("1", WHITE)], 239., 113., 0.76, 0.);
+    // Chamfered digital segments.
+    for (i, b) in format!("{:03}", speed.min(999)).bytes().enumerate() {
+        let mask = [63, 6, 91, 79, 102, 109, 125, 7, 127, 111][(b - 48) as usize];
+        let x = 170. + (i as f32 - 1.) * 53.;
+        for (j, (u, v)) in [
+            (0., -27.),
+            (18., -13.5),
+            (18., 13.5),
+            (0., 27.),
+            (-18., 13.5),
+            (-18., -13.5),
+            (0., 0.),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let vertical = u != 0.;
+            let len = if vertical { 13. } else { 17.4 };
+            let pt = |a: f32, b: f32| {
+                if vertical {
+                    (x + u + b, 163. + v + a)
+                } else {
+                    (x + u + a, 163. + v + b)
+                }
+            };
+            c.polygon_alpha(
+                &[
+                    pt(-len, 0.),
+                    pt(-len + 4.4, -4.4),
+                    pt(len - 4.4, -4.4),
+                    pt(len, 0.),
+                    pt(len - 4.4, 4.4),
+                    pt(-len + 4.4, 4.4),
+                ],
+                WHITE,
+                if mask & (1 << j) != 0 { 1. } else { 0.095 },
+            );
+        }
+    }
+    c.text(&[(unit, AQUA)], 170., 204., 1.04, 0.);
+    nitro_icon(c, 105., 235.);
+    for i in 0..12 {
+        let x = 120. + 9.7 * i as f32;
+        c.rrect(
+            (x, 230.),
+            (x + 7.5, 241.),
+            1.4,
+            BLUE,
+            if nos * 12. > i as f32 { 1. } else { 0.19 },
+            None,
+        );
+    }
+    let panel = [
+        (69., 277.),
+        (101., 251.),
+        (239., 251.),
+        (271., 277.),
+        (244., 300.),
+        (207., 316.),
+        (170., 321.),
+        (133., 316.),
+        (96., 300.),
+    ];
+    c.polygon_alpha(&panel, AQUA, 0.76);
+    c.rrect((107., 252.), (233., 254.), 1., WHITE, 0.68, None);
+    c.text(&[(gear, INK)], 170., 264., 3.02, 0.);
+    if rpm >= 7600. {
+        c.polygon(&[(207., 291.), (217., 273.), (227., 291.)], hot);
+    }
+}
+
+#[test]
+fn map_anchor() {
+    for style in 0..4 {
+        let mut l = Layout { style, ..DEFAULT };
+        l.position(true);
+        for (sw, sh) in [
+            (1280, 720),
+            (1920, 1080),
+            (2560, 1440),
+            (3440, 1440),
+            (3840, 2160),
+        ] {
+            let (w, h, x, y) = l.rect(sw, sh);
+            let u = sh as f32 / 1440.;
+            assert!((x as f32 + w as f32 * 0.5 - 232. * u).abs() <= 1.);
+            assert!(((sh - y - h) as f32 - 281. * u).abs() <= 1.);
+            assert!(w as f32 <= 350. * u + 1. && h as f32 <= 150. * u + 1.);
+        }
+        l.zoom = 120;
+        l.x = 485;
+        assert_eq!(Layout::parse(&l.encode()), l);
+        l.position(false);
+        assert_eq!(
+            l.rect(2560, 1440),
+            Layout { style, ..DEFAULT }.rect(2560, 1440)
+        );
+    }
+}
+
+// A short neutral interval may separate consecutive forward gears.
+#[derive(Default)]
+struct ShiftDip {
+    gear: u8,
+    gap: f32,
+    remaining: f32,
+    low: f32,
+}
+fn shift_pressure(old: f32, target: f32, gas: f32, dt: f32) -> f32 {
+    if target < gas && old > target {
+        target + (old - target) * (-dt / 0.024).exp()
+    } else {
+        pressure(old, target, dt)
+    }
+}
+impl ShiftDip {
+    fn target(&mut self, gear: &str, rpm: f32, gas: f32, dt: f32) -> f32 {
+        if let Ok(g) = gear.parse::<u8>() {
+            if self.gear > 0 && g > self.gear && gas > 0.05 {
+                self.remaining = 0.32;
+                self.low = rpm;
+            }
+            self.gear = g;
+            self.gap = 0.;
+        } else {
+            self.gap += dt;
+            if gear == "R" || self.gap > 0.35 {
+                *self = Self::default();
+            }
+        }
+        if gas <= 0.01 {
+            self.remaining = 0.;
+        }
+        if self.remaining <= 0. {
+            return gas;
+        }
+        self.low = self.low.min(rpm);
+        let elapsed = 0.32 - self.remaining;
+        let recovery = if elapsed < 0.09 {
+            0.
+        } else {
+            ((elapsed - 0.09) / 0.23 + (rpm - self.low) / 650.).clamp(0., 1.)
+        };
+        self.remaining -= dt;
+        gas * (9.0 / 16.0 + 7.0 / 16.0 * recovery)
+    }
+}
+#[test]
+fn shift_dip_recovers_with_revs() {
+    for fps in [30, 60, 120] {
+        let mut s = ShiftDip::default();
+        let dt = 1. / fps as f32;
+        assert_eq!(s.target("2", 6200., 1., dt), 1.);
+        s.target("N", 5400., 1., dt);
+        let mut b = 1.;
+        for _ in 0..fps / 10 {
+            b = shift_pressure(b, s.target("3", 4200., 1., dt), 1., dt);
+        }
+        assert!((0.562..0.575).contains(&b));
+        assert_eq!(shift_pressure(b, 0., 0., dt), pressure(b, 0., dt));
+        assert_eq!(s.target("3", 4900., 1., dt), 1.);
+        for _ in 0..fps {
+            b = shift_pressure(b, s.target("3", 5500., 1., dt), 1., dt);
+        }
+        assert!(b > 0.99);
+        assert_eq!(s.target("2", 6800., 1., dt), 1.);
+        s.target("3", 4500., 1., dt);
+        assert_eq!(s.target("3", 4700., 0., dt), 0.);
+    }
+}
+
+#[derive(Default)]
+struct SlipLight {
+    qualified: f32,
+    hold: f32,
+    phase: f32,
+}
+impl SlipLight {
+    fn step(&mut self, spin: bool, dt: f32) -> bool {
+        self.qualified = if spin { self.qualified + dt } else { 0. };
+        if self.qualified >= 0.03 {
+            self.hold = 0.52;
+        } else {
+            self.hold = (self.hold - dt).max(0.);
+        }
+        if self.hold <= 0. {
+            self.phase = 0.;
+            return false;
+        }
+        let lit = self.phase < 0.125;
+        self.phase = (self.phase + dt) % 0.25;
+        lit
+    }
+}
+fn tracking_icon(buf: &mut [u8], dims: (u32, u32)) {
+    let c = &mut Canvas::new(buf, dims.0 as i32, dims.1 as i32);
+    c.scale = dims.0 as f32 / W as f32;
+    let gold = [1., 0.76, 0.08];
+    let x = 240.;
+    let y = 193.;
+    for (col, pad, opacity) in [(INK, 1.3, 0.88), (gold, 0.6, 0.32), (gold, 0., 1.)] {
+        let mut line = |a: f32, b: f32, u: f32, v: f32| {
+            let len = (u - a).hypot(v - b);
+            spoke(
+                c,
+                (x + a, y + b),
+                (v - b).atan2(u - a).to_degrees(),
+                -0.8,
+                len + 0.8,
+                1.55 + pad,
+                col,
+                opacity,
+            );
+        };
+        for sign in [-1., 1.] {
+            line(sign * 6., 1., sign * 10., 7.);
+            line(sign * 13., 7., sign * 10., 7.);
+            line(sign * 10., 7., sign * 10., 17.);
+            line(sign * 6., 10., sign * 9., 10.);
+            line(sign * 9., 15., sign * 9., 18.);
+        }
+        line(-6., 1., 6., 1.);
+        line(-10., 7., 10., 7.);
+        line(-10., 14., 10., 14.);
+        for a in [-8., 8.] {
+            let mut last = (a, 22.);
+            for i in 1..=14 {
+                let f = i as f32 / 14.;
+                let pt = (a + 3.3 * (f * std::f32::consts::TAU).sin(), 22. + 11. * f);
+                line(last.0, last.1, pt.0, pt.1);
+                last = pt;
+            }
+        }
+    }
+}
+#[test]
+fn launch_flash() {
+    let mut light = SlipLight::default();
+    assert!(!light.step(false, 0.02));
+    let frames: Vec<_> = (0..60).map(|i| light.step(i < 6, 0.02)).collect();
+    assert!(frames[2] && !frames[10] && frames[15] && !frames[59]);
+    let mut b = vec![0; (W * H * 4) as usize];
+    render(&mut b, (W, H), 19, "1", 3600., 0.6, 0.7, "KM/H");
+    tracking_icon(&mut b, (W, H));
+    for p in b.chunks_exact_mut(4) {
+        p.swap(0, 2);
+    }
+    std::fs::write("target/traction.bgra", b).unwrap();
+}
