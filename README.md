@@ -2,7 +2,7 @@
 
 # BGStreetRacingSpeedo
 
-![Release 0.1](https://img.shields.io/badge/release-v0.1-64f6f6?style=flat-square)
+![Release 0.1.1](https://img.shields.io/badge/release-v0.1.1-64f6f6?style=flat-square)
 ![Windows x64](https://img.shields.io/badge/Windows-x64-2882bf?style=flat-square)
 ![Direct3D 12](https://img.shields.io/badge/Direct3D-12-93c83e?style=flat-square)
 [![GPL 3.0 or later](https://img.shields.io/badge/license-GPL--3.0--or--later-8899bb?style=flat-square)](LICENSE)
@@ -13,7 +13,7 @@ A customizable speedometer for **GTA VI on LARP 1.0.2.1**. Choose a dial, switch
 
 ## Installation
 
-1. Open **Releases** on this repository and download **bgstreesracingspeedo-0.1.zip**. Choose the release asset containing the DLL. GitHub's automatic source archives contain the code.
+1. Open **Releases** on this repository and download **bgstreesracingspeedo-0.1.1.zip**. Choose the release asset containing the DLL. GitHub's automatic source archives contain the code.
 2. Close the game. Move any previous `villain_fpv.dll` or `StreetSpeedo.dll` outside the mods folder to avoid duplicate overlays.
 3. Extract `mods/bgstreesracingspeedo.dll` into `Larp/mods/`. Enable it in the launcher if required.
 4. Start the game and enter a car. Press **F6** to customize the display and press it again to save.
@@ -58,7 +58,9 @@ Press **F6** to open the editor, even on foot. Use the mouse to select options a
 
 - **Speed, gear, RPM and nitrous** use vehicle telemetry.
 - **Boost** is simulated on a 0–1 scale. It follows throttle input until you press W, then follows W until you switch vehicles. At full throttle, upshifts briefly drop boost to about 56%. Boost recovers faster as RPM rises.
-- **Tracking control icon** is an optional amber wheelspin warning on BG_Standard. It flashes when a driven wheel slips under throttle below 60 km/h. It requires wheel telemetry and does not change vehicle handling.
+- **Tracking control icon** is an optional amber wheelspin warning available on all four styles. It flashes when a driven wheel slips under throttle below 60 km/h. It requires wheel telemetry and does not change vehicle handling.
+
+![Wheelspin warning on all four styles](assets/tracking.png)
 
 ## Troubleshooting
 
@@ -97,3 +99,5 @@ The compiled DLL is written to `target/release/bgstreesracingspeedo.dll`.
 This independent project adapts Windows and Direct3D integration, drawing code, font and telemetry readings from [Villain-GH/Villain-FPV 1.5.2](https://github.com/Villain-GH/Villain-FPV).
 
 Modified on December 30, 2026. Distributed under [GPL-3.0-or-later](LICENSE).
+
+

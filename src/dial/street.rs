@@ -311,7 +311,7 @@ impl SpeedoCanvas {
                 if l.mph { "MPH" } else { "KM/H" },
             );
 
-            let enabled = l.tracking && l.style == 0;
+            let enabled = l.tracking;
             let spin = enabled
                 && veh != 0
                 && gas > 0.05
@@ -319,7 +319,7 @@ impl SpeedoCanvas {
                 && crate::telemetry::wheelspin(base, car, veh) == Some(true);
             let blink = self.slip.step(spin, dt.min(0.05));
             if enabled && (blink || l.edit && l.focus == 6) {
-                tracking_icon(&mut self.buf, dims);
+                tracking_icon(&mut self.buf, dims, l);
             }
             self.size = (sw, sh);
             self.last = Some(now);
@@ -1030,12 +1030,12 @@ fn apex(
         }
     }
     c.text(&[(unit, AQUA)], 170., 204., 1.04, 0.);
-    nitro_icon(c, 105., 235.);
+    nitro_icon(c, 125., 235.);
     for i in 0..12 {
-        let x = 120. + 9.7 * i as f32;
+        let x = 138. + 8.15 * i as f32;
         c.rrect(
             (x, 230.),
-            (x + 7.5, 241.),
+            (x + 6.4, 241.),
             1.4,
             BLUE,
             if nos * 12. > i as f32 { 1. } else { 0.19 },
@@ -1184,12 +1184,16 @@ impl SlipLight {
         lit
     }
 }
-fn tracking_icon(buf: &mut [u8], dims: (u32, u32)) {
+fn tracking_icon(buf: &mut [u8], dims: (u32, u32), layout: Layout) {
     let c = &mut Canvas::new(buf, dims.0 as i32, dims.1 as i32);
-    c.scale = dims.0 as f32 / W as f32;
+    let (cx, top, k) = match layout.style {
+        1 => (326., 110., 0.88),
+        3 => (102., 223., 0.72),
+        _ => (240., 193., 1.),
+    };
+    c.scale = dims.0 as f32 / layout.width() as f32 * k;
     let gold = [1., 0.76, 0.08];
-    let x = 240.;
-    let y = 193.;
+    let (x, y) = (cx / k, top / k);
     for (col, pad, opacity) in [(INK, 1.3, 0.88), (gold, 0.6, 0.32), (gold, 0., 1.)] {
         let mut line = |a: f32, b: f32, u: f32, v: f32| {
             let len = (u - a).hypot(v - b);
@@ -1233,9 +1237,37 @@ fn launch_flash() {
     assert!(frames[2] && !frames[10] && frames[15] && !frames[59]);
     let mut b = vec![0; (W * H * 4) as usize];
     render(&mut b, (W, H), 19, "1", 3600., 0.6, 0.7, "KM/H");
-    tracking_icon(&mut b, (W, H));
+    tracking_icon(&mut b, (W, H), DEFAULT);
     for p in b.chunks_exact_mut(4) {
         p.swap(0, 2);
     }
     std::fs::write("target/traction.bgra", b).unwrap();
+}
+
+#[test]
+fn wheelspin_indicator_all_styles() {
+    for style in 0..STYLES.len() as i32 {
+        let l = Layout { style, ..DEFAULT };
+        let dims = (l.width(), l.height());
+        let mut b = vec![0; (dims.0 * dims.1 * 4) as usize];
+        let paint = match style {
+            1 => editor::pulse,
+            2 => frost,
+            3 => apex,
+            _ => render,
+        };
+        paint(&mut b, dims, 19, "1", 3600., 0.6, 0.7, "KM/H");
+        let before = b.clone();
+        tracking_icon(&mut b, dims, l);
+        let changed = b
+            .chunks_exact(4)
+            .zip(before.chunks_exact(4))
+            .filter(|(a, b)| a != b)
+            .count();
+        assert!(changed > 100 && changed < 1500);
+        for p in b.chunks_exact_mut(4) {
+            p.swap(0, 2);
+        }
+        std::fs::write(format!("target/slip{style}.bgra"), b).unwrap();
+    }
 }
