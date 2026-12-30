@@ -5,6 +5,7 @@ mod win {
     pub mod ffi;
     pub mod fg_overlay;
     pub mod iat;
+    pub mod input;
     pub mod raster {
         pub use crate::dial::street::{Frame, SpeedoCanvas};
     }
@@ -286,6 +287,9 @@ unsafe fn run_worker() {
         "bgstreesracingspeedo v{VERSION} (Windows plugin) init: dir={} dxgi={dxgi_ok}",
         mod_dir.display()
     ));
+    if host_base != 0 {
+        unsafe { win::input::install(host_base) };
+    }
 
     // Wait up to 60s for LARP/VODKA to map game_scarlett_master.exe 1.0.2.1.
     let mut game_base = 0usize;

@@ -2801,6 +2801,11 @@ pub unsafe fn maintain() {
 
 // ---- Public installer ----
 
+/// Whether the overlay can still draw.
+pub fn active() -> bool {
+    INSTALLED.load(Acquire) && !DISABLED.load(Relaxed)
+}
+
 /// Update the game image base once located (safe to call after `install(host_base, 0)`).
 pub fn set_game_base(base: usize) {
     GAME_BASE.store(base, Release);
